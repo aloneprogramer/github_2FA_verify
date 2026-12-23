@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GitHub 2FA Validator · 本地 TOTP 验证台</title>
+  <meta name="description" content="仿照 totp.app 的本地优先 GitHub 2FA 工具：前后端分离，独立前端静态站点 + Java 8 后端 API，生成并校验 GitHub TOTP 验证码（SHA-1 / 6 位 / 30 秒），密钥只保存在浏览器。">
+  <meta name="theme-color" content="#ffffff" id="themeColorMeta">
+  <link rel="icon" type="image/svg+xml" href="/assets/img/favicon.svg">
+  <script src="/assets/js/theme.js"></script>
+  <link rel="stylesheet" href="/assets/css/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <div class="ticker" id="ticker" aria-hidden="true"><span class="ticker-fill" id="tickerFill"></span></div>
+
+  <div id="app" class="app">
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="/" aria-label="GitHub 2FA Validator 首页">
+          <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
+            <defs>
+              <clipPath id="header-shield-clip">
+                <path d="M32 4 L57 12.8 V29.5 C57 44.5 46.4 54.8 32 60 C17.6 54.8 7 44.5 7 29.5 V12.8 Z"/>
+              </clipPath>
+            </defs>
+            <path class="logo-ink" d="M32 4 L57 12.8 V29.5 C57 44.5 46.4 54.8 32 60 C17.6 54.8 7 44.5 7 29.5 V12.8 Z"/>
+            <g clip-path="url(#header-shield-clip)">
+              <rect class="logo-accent" x="32" y="0" width="32" height="64"/>
+            </g>
+            <circle class="logo-keyhole" cx="32" cy="26.5" r="6.6"/>
+            <path class="logo-keyhole" d="M28.5 30.6 L26.2 45 H37.8 L35.5 30.6 Z"/>
+          </svg>
+          <span class="brand-text">GITHUB 2FA<sup class="brand-sup">VALIDATOR</sup></span>
+        </a>
+
+        <div class="search-wrap">
+          <label class="sr-only" for="searchInput">搜索账号</label>
+          <input id="searchInput" class="search-input" type="search" placeholder="搜索应用名称或密钥…" autocomplete="off" spellcheck="false" maxlength="80">
+          <kbd class="search-hint" aria-hidden="true">/</kbd>
+        </div>
+
+        <div class="header-actions">
+          <button type="button" class="btn btn-verify" id="openVerifyBtn" title="验证 6 位 GitHub 验证码 (V)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.6-2.9 8.2-7 10-4.1-1.8-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+            <span>验证 2FA</span>
+            <kbd>V</kbd>
+          </button>
+          <button type="button" class="icon-btn" id="openBackupBtn" title="备份与恢复 (B)" aria-label="备份与恢复">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 001 1h12a1 1 0 001-1V9"/><path d="M10 13h4"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="themeToggleBtn" title="切换主题 (T)" aria-label="切换主题">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1111.2 3 7 7 0 0021 12.8z"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="codes-band" aria-labelledby="codesHeading">
+        <div class="container">
+          <div class="band-head">
+            <div class="band-title">
+              <h1 id="codesHeading">验证码</h1>
+              <span class="count-pill" id="accountCount">0 个账号</span>
+            </div>
+            <button type="button" class="sync-state is-loading" id="syncState" title="点击重新连接后端 API 服务并同步时钟">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="syncText">正在连接后端服务…</span>
+            </button>
+          </div>
+
+          <div class="codes-grid" id="cardsGrid" aria-live="off"></div>
+
+          <div class="empty-panel" id="emptyPanel" hidden>
+            <div class="empty-copy">
+              <span class="eyebrow">NO ACCOUNTS YET</span>
+              <h2>还没有添加 GitHub 账号</h2>
+              <p>在 GitHub 的 2FA 设置页获取 Base32 设置密钥，添加后即可在此生成 6 位验证码，并在验证台按 GitHub 参数校验。</p>
+              <div class="empty-actions">
+                <button type="button" class="btn btn-primary" id="emptyAddBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                  添加 GitHub 账号
+                </button>
+                <button type="button" class="btn btn-secondary" id="demoBtn">载入演示密钥</button>
+              </div>
+            </div>
+            <ol class="empty-steps">
+              <li>
+                <span>01</span>
+                <div>
+                  <strong>获取设置密钥</strong>
+                  <p>GitHub → Settings → Password and authentication → Two-factor authentication → Setup authenticator app，复制 Setup key。</p>
+                </div>
+              </li>
+              <li>
+                <span>02</span>
+                <div>
+                  <strong>添加或扫描二维码</strong>
+                  <p>手动粘贴密钥、导入 otpauth 链接，或直接上传 GitHub 给出的二维码截图。</p>
+                </div>
+              </li>
+              <li>
+                <span>03</span>
+                <div>
+                  <strong>生成并校验</strong>
+                  <p>每 30 秒刷新验证码；点击“验证 2FA”输入 6 位码，默认按 ±1 时间窗在本地校验。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="search-empty" id="searchEmpty" hidden>
+            <p>没有找到匹配 <strong id="searchEmptyTerm"></strong> 的账号</p>
+            <button type="button" class="btn btn-secondary btn-sm" id="clearSearchBtn">清除搜索</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="info container" aria-labelledby="aboutHeading">
+        <div class="info-main">
+          <span class="eyebrow">ABOUT · 关于</span>
+          <h2 id="aboutHeading">把 GitHub 2FA 留在本机，生成与校验一步完成。</h2>
+          <p class="info-lead">界面与体验参考 <a href="https://totp.app/" target="_blank" rel="noopener noreferrer">totp.app</a>，但只做一件事：严格按 GitHub 的 TOTP 参数——SHA-1、6 位、30 秒——生成并校验验证码。项目采用<strong>前后端分离</strong>：本页面由独立前端静态服务提供，通过 CORS 调用本机 Java 8 后端 API。</p>
+          <div class="info-grid">
+            <article class="info-card">
+              <h3>如何连接 GitHub</h3>
+              <p>在 GitHub 的 <em>Two-factor authentication</em> 设置中选择 <em>Setup authenticator app</em>，复制 <strong>Setup key</strong>（Base32 设置密钥）或保存二维码截图，再通过“添加账号”录入。也可直接粘贴 <code>otpauth://</code> 链接。</p>
+            </article>
+            <article class="info-card">
+              <h3>如何校验</h3>
+              <p>点击右上角“验证 2FA”，选择账号并输入 6 位验证码。独立的 Java 8 后端服务使用服务端时钟校验当前及相邻时间窗，默认 ±1 并返回匹配偏移；它不会连接 GitHub，也不会代你登录。</p>
+            </article>
+          </div>
+          <div class="info-links">
+            <a href="https://docs.github.com/en/authentication/securing-your-account-with-two-factor-authentication-2fa/configuring-two-factor-authentication" target="_blank" rel="noopener noreferrer">
+              GitHub 官方 2FA 配置文档
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3h7v7M21 3l-9 9"/><path d="M10 5H5a2 2 0 00-2 2v12a2 2 0 002 2h12a2 2 0 002-2v-5"/></svg>
+            </a>
+            <a href="https://github.com/login" target="_blank" rel="noopener noreferrer">
+              前往 github.com 登录
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3h7v7M21 3l-9 9"/><path d="M10 5H5a2 2 0 00-2 2v12a2 2 0 002 2h12a2 2 0 002-2v-5"/></svg>
+            </a>
+          </div>
+        </div>
+        <aside class="security-card" aria-label="安全说明">
+          <div class="security-head">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+            <h3>安全边界</h3>
+          </div>
+          <ul class="security-list">
+            <li>密钥只保存在当前浏览器的 <code>localStorage</code>，不会写入 Java 后端服务。</li>
+            <li>前后端分离：前端为独立静态站点，后端仅提供 <code>/api/*</code>，只监听 <code>127.0.0.1</code> 并按白名单开放 CORS；日志不记录密钥与验证码。</li>
+            <li>本工具不会索要 GitHub 密码；请只在 <code>github.com</code> 官方页面输入验证码。</li>
+            <li>验证码与设备时间强相关，请保持系统时钟准确，并定期下载加密备份。</li>
+          </ul>
+          <p class="security-note">本项目与 GitHub, Inc. 无关联。</p>
+        </aside>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="hotkeys" aria-label="键盘快捷键">
+          <span><kbd>/</kbd> 搜索</span>
+          <span><kbd>N</kbd> 新增</span>
+          <span><kbd>V</kbd> 验证</span>
+          <span><kbd>B</kbd> 备份</span>
+          <span><kbd>T</kbd> 主题</span>
+        </div>
+        <div class="footer-meta">
+          <span>GitHub 2FA Validator <span id="versionLabel">v1.1.2</span></span>
+          <span class="footer-dot">·</span>
+          <span>前后端分离</span>
+          <span class="footer-dot">·</span>
+          <span>Java 8 / RFC 6238</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- 添加账号 -->
+  <div class="modal-layer" id="addModal" hidden>
+    <div class="modal modal-add" role="dialog" aria-modal="true" aria-labelledby="addModalTitle" tabindex="-1">
+      <div class="modal-head">
+        <div>
+          <span class="modal-kicker">NEW ACCOUNT</span>
+          <h2 id="addModalTitle">添加 GitHub 账号</h2>
+        </div>
+        <button type="button" class="modal-close" data-close-modal aria-label="关闭添加账号弹窗">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="添加方式">
+        <button type="button" class="tab is-active" role="tab" id="tabManual" aria-selected="true" aria-controls="panelManual" data-tab="manual">手动密钥</button>
+        <button type="button" class="tab" role="tab" id="tabUri" aria-selected="false" aria-controls="panelUri" data-tab="uri" tabindex="-1">otpauth 链接</button>
+        <button type="button" class="tab" role="tab" id="tabScan" aria-selected="false" aria-controls="panelScan" data-tab="scan" tabindex="-1">扫描二维码</button>
+      </div>
+
+      <div class="modal-body">
+        <section class="tab-panel" id="panelManual" role="tabpanel" aria-labelledby="tabManual">
+          <form id="manualForm" novalidate autocomplete="off">
+            <div class="field">
+              <label for="manualName">应用名称</label>
+              <input id="manualName" type="text" maxlength="80" placeholder="例如 GitHub · alice" autocomplete="off" spellcheck="false">
+              <p class="hint">仅用于区分账号，可留空（默认 GitHub）。</p>
+            </div>
+            <div class="field">
+              <label for="manualSecret">GitHub 设置密钥（Base32）</label>
+              <div class="input-with-action">
+                <input id="manualSecret" type="password" maxlength="512" placeholder="例如 JBSW Y3DP EHPK 3PXP" autocomplete="off" autocapitalize="characters" spellcheck="false">
+                <button type="button" class="input-action" id="manualSecretToggle" aria-label="显示密钥" title="显示/隐藏密钥">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+              <p class="hint">在 GitHub 的“设置验证器应用”页面复制 Setup key；密钥只保存在本浏览器中。</p>
+            </div>
+            <div class="preset-strip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+              <span class="preset-label">GitHub 固定参数</span>
+              <span class="chip">SHA-1</span><span class="chip">6 位</span><span class="chip">30 秒</span><span class="chip">容差 ±1</span>
+            </div>
+            <p class="form-error" id="manualError" role="alert" hidden></p>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-ghost" data-close-modal>取消</button>
+              <button type="submit" class="btn btn-primary" id="manualSubmit">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                添加账号
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section class="tab-panel" id="panelUri" role="tabpanel" aria-labelledby="tabUri" hidden>
+          <div class="field">
+            <label for="uriInput">otpauth:// 链接</label>
+            <textarea id="uriInput" rows="3" maxlength="4096" placeholder="otpauth://totp/GitHub:username?secret=...&amp;issuer=GitHub&amp;algorithm=SHA1&amp;digits=6&amp;period=30" spellcheck="false"></textarea>
+            <p class="hint">可直接粘贴 GitHub 二维码解码后的内容，或手机验证器导出的 otpauth 链接。</p>
+          </div>
+          <div class="modal-actions modal-actions-left">
+            <button type="button" class="btn btn-secondary" id="uriParseBtn">解析链接</button>
+          </div>
+          <p class="form-error" id="uriError" role="alert" hidden></p>
+          <div class="parse-result" id="uriResult" hidden>
+            <div class="parse-success" id="uriResultStatusRow">
+              <span class="result-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>
+              </span>
+              <span id="uriResultStatus">解析成功，请确认名称后添加</span>
+            </div>
+            <div class="field">
+              <label for="uriName">应用名称</label>
+              <input id="uriName" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="kv-grid">
+              <div><span>密钥</span><code id="uriSecretPreview">••••</code></div>
+              <div><span>参数</span><code id="uriParams">SHA1 · 6 位 · 30 秒</code></div>
+            </div>
+            <p class="form-warning" id="uriWarning" hidden></p>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-ghost" data-close-modal>取消</button>
+              <button type="button" class="btn btn-primary" id="uriAddBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                添加账号
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="tab-panel" id="panelScan" role="tabpanel" aria-labelledby="tabScan" hidden>
+          <div class="scan-box">
+            <div class="scan-video-wrap" id="scanVideoWrap" hidden>
+              <video id="scanVideo" playsinline muted></video>
+              <div class="scan-frame" aria-hidden="true"></div>
+            </div>
+            <div class="scan-placeholder" id="scanPlaceholder">
+              <div class="scan-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M20 20v.01M17 20v.01M20 17v.01"/></svg>
+              </div>
+              <p class="scan-title">扫描 GitHub 2FA 二维码</p>
+              <p class="hint">上传二维码截图，或开启摄像头对准 GitHub 设置页中的二维码。识别在浏览器本地完成，图片不会上传。</p>
+            </div>
+            <div class="scan-actions">
+              <input type="file" id="scanFileInput" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+              <button type="button" class="btn btn-secondary" id="scanFileBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+                选择二维码图片
+              </button>
+              <button type="button" class="btn btn-secondary" id="scanCameraBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 011 1v11a1 1 0 01-1 1H4a1 1 0 01-1-1V8a1 1 0 011-1z"/><circle cx="12" cy="13" r="4"/></svg>
+                <span id="scanCameraLabel">开启摄像头</span>
+              </button>
+            </div>
+            <p class="scan-status" id="scanStatus" role="status" hidden></p>
+          </div>
+          <canvas id="scanCanvas" hidden></canvas>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- 配置账号 -->
+  <div class="modal-layer" id="configModal" hidden>
+    <div class="modal modal-config" role="dialog" aria-modal="true" aria-labelledby="configModalTitle" tabindex="-1">
+      <div class="modal-head">
+        <div>
+          <span class="modal-kicker">ACCOUNT SETTINGS</span>
+          <h2 id="configModalTitle">配置账号</h2>
+        </div>
+        <button type="button" class="modal-close" data-close-modal aria-label="关闭配置弹窗">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="qr-box">
+          <div class="qr-canvas" id="configQr" aria-label="当前账号的 otpauth 二维码"></div>
+          <p class="hint">用手机验证器扫描此二维码，可导入当前密钥。</p>
+        </div>
+        <div class="field">
+          <label for="configName">应用名称</label>
+          <input id="configName" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="configSecret">GitHub 设置密钥</label>
+          <div class="input-with-action has-two">
+            <input id="configSecret" type="text" readonly class="secret-display" spellcheck="false" autocomplete="off">
+            <button type="button" class="input-action" id="configSecretToggle" aria-label="显示密钥" title="显示/隐藏密钥">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+            <button type="button" class="input-action input-action-second" id="configSecretCopy" aria-label="复制密钥" title="复制密钥">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="preset-strip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+          <span class="preset-label">GitHub 固定参数</span>
+          <span class="chip">SHA-1</span><span class="chip">6 位</span><span class="chip">30 秒</span>
+        </div>
+        <div class="field">
+          <span class="field-label">色条颜色</span>
+          <div class="color-palette" id="configColors" role="group" aria-label="选择色条颜色"></div>
+        </div>
+        <p class="form-error" id="configError" role="alert" hidden></p>
+        <div class="config-extra-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="configVerifyBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.6-2.9 8.2-7 10-4.1-1.8-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+            验证此账号
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="configCopyUriBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 007.07 0l2.12-2.12a5 5 0 00-7.07-7.07L11 4.93"/><path d="M14 11a5 5 0 00-7.07 0L4.81 13.12a5 5 0 007.07 7.07L13 19.07"/></svg>
+            复制 otpauth 链接
+          </button>
+          <button type="button" class="btn btn-danger-ghost btn-sm" id="configDeleteBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>
+            删除账号
+          </button>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal>取消</button>
+          <button type="button" class="btn btn-primary" id="configSaveBtn">保存设置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 验证台 -->
+  <div class="modal-layer" id="verifyModal" hidden>
+    <div class="modal modal-verify" role="dialog" aria-modal="true" aria-labelledby="verifyModalTitle" tabindex="-1">
+      <div class="modal-head">
+        <div>
+          <span class="modal-kicker">VERIFY 6-DIGIT CODE</span>
+          <h2 id="verifyModalTitle">验证 GitHub 2FA</h2>
+        </div>
+        <button type="button" class="modal-close" data-close-modal aria-label="关闭验证弹窗">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="verify-lead">输入 6 位验证码，按 GitHub 参数（SHA-1 / 6 位 / 30 秒）由独立后端按服务端时钟校验。</p>
+        <form id="verifyForm" novalidate autocomplete="off">
+          <div class="field">
+            <label for="verifyAccount">校验账号</label>
+            <select id="verifyAccount"></select>
+          </div>
+          <div class="field" id="verifyManualSecretField" hidden>
+            <label for="verifyManualSecret">GitHub 设置密钥（Base32，仅本次使用）</label>
+            <input id="verifyManualSecret" type="password" maxlength="512" placeholder="粘贴设置密钥，不会保存" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="verifyCode">6 位验证码</label>
+            <input id="verifyCode" class="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" aria-describedby="verifyCodeHint">
+            <p class="hint" id="verifyCodeHint">来自手机验证器或账号卡片；支持直接粘贴带空格的验证码。</p>
+          </div>
+          <div class="verify-options">
+            <div class="field">
+              <label for="verifyWindow">时间窗容差</label>
+              <select id="verifyWindow">
+                <option value="1" selected>±1 个时间窗（推荐）</option>
+                <option value="0">严格 ±0（仅当前时间窗）</option>
+                <option value="2">±2 个时间窗（宽松）</option>
+              </select>
+            </div>
+            <p class="window-note" id="windowNote">允许前后各 1 个时间窗，共覆盖约 90 秒。</p>
+          </div>
+          <div class="demo-fill">
+            <span class="demo-label">演示辅助</span>
+            <div class="demo-chips">
+              <button type="button" class="chip-btn" data-fill="current">当前码</button>
+              <button type="button" class="chip-btn" data-fill="previous">上一窗</button>
+              <button type="button" class="chip-btn" data-fill="next">下一窗</button>
+              <button type="button" class="chip-btn" data-fill="wrong">错误码</button>
+            </div>
+          </div>
+          <p class="form-error" id="verifyError" role="alert" hidden></p>
+          <button type="submit" class="btn btn-primary btn-block" id="verifySubmit">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.6-2.9 8.2-7 10-4.1-1.8-7-5.4-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+            验证验证码
+          </button>
+        </form>
+        <div class="verify-result" id="verifyResult" role="status" aria-live="polite" hidden></div>
+        <div class="verify-history" id="verifyHistory" hidden>
+          <div class="history-head">
+            <h3>最近校验</h3>
+            <button type="button" class="link-btn" id="clearHistoryBtn">清空记录</button>
+          </div>
+          <ul class="history-list" id="historyList"></ul>
+        </div>
+        <div class="verify-foot">
+          <p>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+            本工具不会连接 GitHub，也不会索要 GitHub 密码。校验通过仅代表验证码与当前密钥、时间窗匹配。
+          </p>
+          <a href="https://github.com/login" target="_blank" rel="noopener noreferrer">
+            需要登录真实 GitHub？前往 github.com 验证
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3h7v7M21 3l-9 9"/><path d="M10 5H5a2 2 0 00-2 2v12a2 2 0 002 2h12a2 2 0 002-2v-5"/></svg>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 备份与恢复 -->
+  <div class="modal-layer" id="backupModal" hidden>
+    <div class="modal modal-backup" role="dialog" aria-modal="true" aria-labelledby="backupModalTitle" tabindex="-1">
+      <div class="modal-head">
+        <div>
+          <span class="modal-kicker">BACKUP &amp; RESTORE</span>
+          <h2 id="backupModalTitle">备份与恢复</h2>
+        </div>
+        <button type="button" class="modal-close" data-close-modal aria-label="关闭备份弹窗">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <section class="backup-section" aria-labelledby="exportHeading">
+          <h3 id="exportHeading">导出备份</h3>
+          <p class="hint">明文备份不加密，任何拿到文件的人都能看到密钥；建议使用下方的加密备份。</p>
+          <div class="backup-row">
+            <button type="button" class="btn btn-secondary" id="exportPlainBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7.5 10.5L12 15l4.5-4.5"/><path d="M4 19v2h16v-2"/></svg>
+              下载明文备份
+            </button>
+          </div>
+          <div class="field">
+            <label for="exportPassword">加密密码（至少 8 位）</label>
+            <div class="input-with-action">
+              <input id="exportPassword" type="password" maxlength="128" placeholder="设置加密备份密码" autocomplete="new-password">
+              <button type="button" class="input-action" id="exportPasswordToggle" aria-label="显示加密密码" title="显示/隐藏密码">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary" id="exportEncryptedBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+            下载加密备份
+          </button>
+          <p class="form-error" id="exportError" role="alert" hidden></p>
+        </section>
+
+        <section class="backup-section" aria-labelledby="importHeading">
+          <h3 id="importHeading">恢复备份</h3>
+          <p class="hint">同名账号会被覆盖，新账号会追加，不会删除当前已有账号。支持本工具导出的明文或加密备份。</p>
+          <input type="file" id="importFileInput" accept="application/json,.json" hidden>
+          <div class="backup-row">
+            <button type="button" class="btn btn-secondary" id="importFileBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 19v2h16v-2"/></svg>
+              选择备份文件
+            </button>
+            <span class="import-file-name" id="importFileName">尚未选择文件</span>
+          </div>
+          <div class="field" id="importPasswordField" hidden>
+            <label for="importPassword">解密密码</label>
+            <input id="importPassword" type="password" maxlength="128" placeholder="输入加密备份的密码" autocomplete="off">
+          </div>
+          <button type="button" class="btn btn-primary" id="importRestoreBtn" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            恢复备份
+          </button>
+          <p class="form-success" id="importNotice" hidden></p>
+          <p class="form-error" id="importError" role="alert" hidden></p>
+        </section>
+
+        <p class="backup-foot">备份与恢复全部在浏览器内完成。加密备份使用 PBKDF2-SHA256（150,000 次迭代）与 AES-256-GCM，密码无法找回，请妥善保管。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 确认弹窗 -->
+  <div class="modal-layer" id="confirmModal" hidden>
+    <div class="modal modal-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage" tabindex="-1">
+      <div class="confirm-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>
+      </div>
+      <h2 id="confirmTitle">确认操作</h2>
+      <p id="confirmMessage"></p>
+      <div class="modal-actions modal-actions-center">
+        <button type="button" class="btn btn-ghost" id="confirmCancelBtn">取消</button>
+        <button type="button" class="btn btn-danger" id="confirmOkBtn">删除账号</button>
+      </div>
+    </div>
+  </div>
+
+  <noscript>
+    <div class="noscript">需要启用 JavaScript 才能使用 GitHub 2FA Validator。</div>
+  </noscript>
+
+  <script src="/config.js"></script>
+  <script src="/assets/vendor/qrcode-generator/qrcode.js"></script>
+  <script src="/assets/vendor/jsqr/jsQR.js"></script>
+  <script type="module" src="/assets/js/app.js"></script>
+</body>
+</html>

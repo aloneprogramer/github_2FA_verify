@@ -1,0 +1,14 @@
+{
+  "name": "github-2fa-validator-frontend",
+  "version": "1.1.2",
+  "private": true,
+  "description": "GitHub 2FA Validator 独立前端（原生 HTML/CSS/ES Modules + 零依赖 Node 静态服务器）",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js --port 5173 --api-base http://127.0.0.1:8080",
+    "check": "node --check server.js"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}
